@@ -175,6 +175,28 @@
     return formatShortDate(cutoff.toISOString()) + " at " + formatTime(cutoff.toISOString());
   }
 
+  // An event with no end time stays open to join for this long after its start
+  // (join_event / joinWindow.ts on the server, eventTiming.ts in the app).
+  var NO_END_TIME_JOIN_MS = 30 * 60000;
+
+  /** True once the event's start time has passed. */
+  function hasStarted(iso) {
+    return new Date(iso).getTime() <= Date.now();
+  }
+
+  /** True once the event can't be joined: it ended, or is 30 min past a start with no end time. */
+  function isJoinClosed(dateIso, endIso) {
+    var closes = endIso ? new Date(endIso).getTime() : new Date(dateIso).getTime() + NO_END_TIME_JOIN_MS;
+    return closes <= Date.now();
+  }
+
+  /** What someone joining after the start is told: once in, they can't leave (or get a refund). */
+  function lateJoinWarning(ev) {
+    return ev.is_paid
+      ? "This event has already started. Once you join, you can't leave or get a refund."
+      : "This event has already started. Once you join, you can't leave.";
+  }
+
   /** True inside Instagram, Facebook or TikTok's built-in browsers (no Apple Pay / Google Pay there). */
   function isInAppBrowser() {
     return /Instagram|FBAN|FBAV|FB_IAB|TikTok|musical_ly|BytedanceWebview/i.test(navigator.userAgent);
@@ -429,7 +451,9 @@
       host_last_name: hostGone ? "" : host.last_name,
       participants: participants,
       cancelled: !!row.cancelled_at,
-      started: new Date(row.date).getTime() <= Date.now(),
+      // Started: members can no longer cancel. Join closed: nobody else can join (later than started).
+      started: hasStarted(row.date),
+      joinClosed: isJoinClosed(row.date, row.end_time),
       isMember: isMember,
       isHost: !!uid && row.host_id === uid,
       signedIn: true,
@@ -806,6 +830,9 @@
         ]),
         joinBtn,
       ]),
+      hasStarted(ev.date)
+        ? h("span", { className: "ev-joinbar__note is-warn" }, lateJoinWarning(ev))
+        : null,
       h("span", { className: "ev-joinbar__note" }, state.user ? "Joining as " + (state.user.email || "you") : "No app needed. Join with your email."),
     ]));
 
@@ -1025,7 +1052,7 @@
     cancelled: { icon: ICONS.x, title: "This event was cancelled", text: "Find other games near you in the LetsPlay app.", showApp: true },
     // Shown only to someone who was in the event and paid (decision 18 #1).
     cancelled_paid: { icon: ICONS.x, title: "This event was cancelled", text: "If you paid, your refund is on its way.", showApp: true },
-    started: { icon: ICONS.clock, title: "This event has already started", text: "Find other games near you in the LetsPlay app.", showApp: true },
+    started: { icon: ICONS.clock, title: "This event has ended", text: "Find other games near you in the LetsPlay app.", showApp: true },
     not_found: { icon: ICONS.search, title: "We couldn't find this event", text: "The link may be wrong, or the event was removed.", showApp: true },
     invite_only: { icon: ICONS.lock, title: "This event is invite-only", text: "Ask the host for the invite link.", showApp: true, openLink: true },
     not_available: { icon: ICONS.ban, title: "This event isn't available", text: "", showApp: true },
@@ -1075,7 +1102,7 @@
       if (ev.isHost) return renderMessage("hosting", ev);
       if (ev.cancelled) return renderMessage(ev.isMember && ev.is_paid ? "cancelled_paid" : "cancelled");
       if (ev.isMember) return renderYoureIn(ev);
-      if (ev.started) return renderMessage("started");
+      if (ev.joinClosed) return renderMessage("started");
     }
     if (ev.spots_left <= 0) return renderMessage("full", ev);
     renderEvent(ev);
@@ -1499,7 +1526,13 @@
     var paymentIntentId = null;
     var paying = false;
 
-    var rules = h("section", { className: "ev-rules" }, [
+    var startedAlready = hasStarted(ev.date);
+    var rules = startedAlready
+      ? h("section", { className: "ev-rules" }, [
+          h("h2", null, "If you can't make it"),
+          h("div", { className: "ev-rule is-warn" }, [icon(ICONS.alert), h("span", null, lateJoinWarning(ev))]),
+        ])
+      : h("section", { className: "ev-rules" }, [
       h("h2", null, "If you can't make it"),
       insideCutoff
         ? h("div", { className: "ev-rule is-warn" }, [

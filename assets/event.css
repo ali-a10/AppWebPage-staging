@@ -520,6 +520,12 @@
   color: #4F6D74;
 }
 
+/* Late join: the event has started, so joining means no leaving (or refund). */
+.ev-joinbar__note.is-warn {
+  color: #92400E;
+  font-weight: 600;
+}
+
 /* ---------- Message screens (full, cancelled, invite-only...) ---------- */
 .ev-message {
   padding: 28px 20px;
